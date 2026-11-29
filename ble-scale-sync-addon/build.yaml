@@ -1,8 +1,0 @@
-# Explicit Debian Bookworm + Node 22 base image for every architecture in
-# config.yaml. Use tag-only references (no @sha256 digest) because Home
-# Assistant Supervisor's build.yaml validator rejects digest suffixes and
-# falls back to ghcr.io/home-assistant/base:latest (Alpine).
-build_from:
-  amd64: node:22-bookworm-slim
-  aarch64: node:22-bookworm-slim
-  armv7: node:22-bookworm-slim

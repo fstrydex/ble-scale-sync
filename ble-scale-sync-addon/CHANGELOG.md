@@ -7,7 +7,14 @@
 The add-on version always matches the application version, so every entry below
 applies to this add-on.
 
-## [1.42.2](https://github.com/fstrydex/ble-scale-sync/compare/v1.42.1...v1.42.2) (2026-11-29)
+## [1.42.3](https://github.com/fstrydex/ble-scale-sync/compare/v1.42.2...v1.42.3) (2026-11-29)
+
+
+### Fixed
+
+* **addon:** remove `ARG BUILD_FROM` and deprecated `build.yaml` and hardcode `FROM node:22-bookworm-slim` across all stages in `ble-scale-sync-addon/Dockerfile` so Home Assistant Supervisor cannot override the base image to Alpine
+
+## [1.42.2](https://github.com/fstrydom/ble-scale-sync/compare/v1.42.1...v1.42.2) (2026-11-29)
 
 
 ### Fixed

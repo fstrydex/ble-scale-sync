@@ -1,8 +1,7 @@
-ARG BUILD_FROM=node:22-bookworm-slim
-FROM ${BUILD_FROM} AS fork-build
+FROM node:22-bookworm-slim AS fork-build
 
 USER root
-ARG BUILD_VERSION=1.42.2
+ARG BUILD_VERSION=1.42.3
 ARG FORK_REPO=https://github.com/fstrydex/ble-scale-sync.git
 ARG FORK_REF=main
 
@@ -18,7 +17,7 @@ RUN echo "Building ble-scale-sync fork ${BUILD_VERSION} (${FORK_REF})" \
 
 FROM python:3.12-slim-bookworm@sha256:e697c81897302a4c4333bade000d98038fbb21eb064f8ee1fd42d02ebcd9d337 AS python
 
-FROM ${BUILD_FROM} AS native
+FROM node:22-bookworm-slim AS native
 
 USER root
 
@@ -47,12 +46,12 @@ RUN python3 -m pip install --no-cache-dir -r requirements.txt
 COPY --from=fork-build /src/package.json /src/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-FROM ${BUILD_FROM}
+FROM node:22-bookworm-slim
 
 # HA add-ons run as root (/data/ is root-owned by the Supervisor)
 USER root
 
-ARG BUILD_VERSION=1.42.2
+ARG BUILD_VERSION=1.42.3
 ENV APP_BUILD_CHANNEL="fork-${BUILD_VERSION}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \

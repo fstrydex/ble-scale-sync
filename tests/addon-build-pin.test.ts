@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { genericUpdate, lf } from './helpers/release-please-generic.js';
@@ -7,17 +7,17 @@ import { genericUpdate, lf } from './helpers/release-please-generic.js';
 /**
  * Guard for the add-on local fork build configuration.
  *
- * The Supervisor builds the add-on locally FROM the tag-only Debian Bookworm
- * Node 22 base images in build.yaml and compiles this fork's source in
- * ble-scale-sync-addon/Dockerfile, ensuring no upstream prebuilt kristianp26,
- * floating :latest, or Supervisor-rejected @sha256: digest fallback occurs.
+ * The Supervisor passes `--build-arg BUILD_FROM=ghcr.io/home-assistant/base:latest`
+ * when no legacy build.yaml is used, which overrides `FROM ${BUILD_FROM}` if declared.
+ * ble-scale-sync-addon/Dockerfile therefore removes `ARG BUILD_FROM` and uses literal
+ * `FROM node:22-bookworm-slim` directly on all Debian Bookworm Node stages, and
+ * deprecated build.yaml / build.json files are absent.
  */
-const BUILD_PATH = 'ble-scale-sync-addon/build.yaml';
+const BUILD_YAML_PATH = 'ble-scale-sync-addon/build.yaml';
+const BUILD_JSON_PATH = 'ble-scale-sync-addon/build.json';
 const CONFIG_PATH = 'ble-scale-sync-addon/config.yaml';
 const DOCKERFILE_PATH = 'ble-scale-sync-addon/Dockerfile';
-const ARCHES = ['amd64', 'aarch64', 'armv7'];
 
-const build = lf(readFileSync(resolve(BUILD_PATH), 'utf8'));
 const config = lf(readFileSync(resolve(CONFIG_PATH), 'utf8'));
 const addonDockerfile = lf(readFileSync(resolve(DOCKERFILE_PATH), 'utf8'));
 const rootDockerfile = lf(readFileSync(resolve('Dockerfile'), 'utf8'));
@@ -28,33 +28,39 @@ const rpConfig = JSON.parse(readFileSync(resolve('.release-please-config.json'),
 const reportedVersion = (yamlText: string): unknown =>
   (parse(yamlText) as { version?: unknown }).version;
 
-const buildFrom = (yamlText: string): Record<string, unknown> =>
-  (parse(yamlText) as { build_from: Record<string, unknown> }).build_from;
-
 describe('add-on fork build configuration', () => {
-  it('maps every architecture in build.yaml to the root Dockerfile Bookworm Node tag without @sha256, kristianp26, or :latest', () => {
+  it('removes deprecated build.yaml and build.json so Supervisor uses literal Dockerfile FROM lines', () => {
+    expect(existsSync(resolve(BUILD_YAML_PATH)), `${BUILD_YAML_PATH} should be removed`).toBe(
+      false,
+    );
+    expect(existsSync(resolve(BUILD_JSON_PATH)), `${BUILD_JSON_PATH} should be removed`).toBe(
+      false,
+    );
+  });
+
+  it('hardcodes literal FROM node:*-bookworm-slim on all non-Python stages without ARG BUILD_FROM', () => {
     const match = /FROM\s+(node:\d+-bookworm-slim)(?:@sha256:[0-9a-f]{64})?/.exec(rootDockerfile);
     expect(match, 'node:*-bookworm-slim not found in root Dockerfile').not.toBeNull();
     const expectedBase = match![1];
 
-    const from = buildFrom(build);
-    expect(Object.keys(from).sort()).toEqual([...ARCHES].sort());
-    for (const arch of ARCHES) {
-      const value = String(from[arch]);
-      expect(value, `${BUILD_PATH} build_from.${arch}`).toBe(expectedBase);
-      expect(value).not.toContain('@sha256:');
-      expect(value).not.toContain('kristianp26');
-      expect(value).not.toContain(':latest');
-    }
+    expect(addonDockerfile).not.toMatch(/ARG\s+BUILD_FROM/);
+    expect(addonDockerfile).not.toContain('${BUILD_FROM}');
+    expect(addonDockerfile).not.toContain('kristianp26');
+
+    const fromLines = addonDockerfile.split('\n').filter((line) => /^FROM\s+/.test(line));
+    expect(fromLines).toEqual([
+      `FROM ${expectedBase} AS fork-build`,
+      expect.stringMatching(/^FROM python:3\.12-slim-bookworm/),
+      `FROM ${expectedBase} AS native`,
+      `FROM ${expectedBase}`,
+    ]);
   });
 
-  it('defaults ARG BUILD_FROM and compiles the fork source aligned with config.yaml version', () => {
+  it('compiles the fork source aligned with config.yaml version', () => {
     const version = reportedVersion(config);
     expect(typeof version, `no version in ${CONFIG_PATH}`).toBe('string');
-    expect(addonDockerfile).toContain('ARG BUILD_FROM=node:22-bookworm-slim');
     expect(addonDockerfile).toContain('https://github.com/fstrydex/ble-scale-sync.git');
     expect(addonDockerfile).toContain(`ARG BUILD_VERSION=${version}`);
-    expect(addonDockerfile).not.toContain('kristianp26');
   });
 
   it('lets release-please rewrite config.yaml in the root package', () => {
