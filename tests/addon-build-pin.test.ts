@@ -5,24 +5,21 @@ import { parse } from 'yaml';
 import { genericUpdate, lf } from './helpers/release-please-generic.js';
 
 /**
- * Guard for the add-on base image pin (review I-03, the #318 trap).
+ * Guard for the add-on local fork build configuration.
  *
- * The Supervisor builds the add-on locally FROM the image named in build.yaml.
- * While that was the floating `:latest`, an add-on reporting version X could
- * wrap any application version: whatever `:latest` was at install time, which
- * right after a release is still the previous one. build.yaml now names the
- * exact release the add-on reports, and release-please moves both together.
- *
- * release-please itself is not a dependency here, so its Generic updater is
- * mirrored in tests/helpers/release-please-generic.ts.
+ * The Supervisor builds the add-on locally FROM the pinned Debian Node 22 base
+ * images in build.yaml and compiles this fork's source in ble-scale-sync-addon/Dockerfile,
+ * ensuring no upstream prebuilt kristianp26 or floating :latest image is pulled.
  */
 const BUILD_PATH = 'ble-scale-sync-addon/build.yaml';
 const CONFIG_PATH = 'ble-scale-sync-addon/config.yaml';
-const IMAGE = 'ghcr.io/kristianp26/ble-scale-sync';
+const DOCKERFILE_PATH = 'ble-scale-sync-addon/Dockerfile';
 const ARCHES = ['amd64', 'aarch64', 'armv7'];
 
 const build = lf(readFileSync(resolve(BUILD_PATH), 'utf8'));
 const config = lf(readFileSync(resolve(CONFIG_PATH), 'utf8'));
+const addonDockerfile = lf(readFileSync(resolve(DOCKERFILE_PATH), 'utf8'));
+const rootDockerfile = lf(readFileSync(resolve('Dockerfile'), 'utf8'));
 const rpConfig = JSON.parse(readFileSync(resolve('.release-please-config.json'), 'utf8')) as {
   packages: Record<string, { 'extra-files'?: Array<string | { type?: string; path: string }> }>;
 };
@@ -33,40 +30,36 @@ const reportedVersion = (yamlText: string): unknown =>
 const buildFrom = (yamlText: string): Record<string, unknown> =>
   (parse(yamlText) as { build_from: Record<string, unknown> }).build_from;
 
-describe('add-on base image pin (I-03)', () => {
-  it('builds every architecture FROM the release the add-on reports, not :latest', () => {
-    const version = reportedVersion(config);
-    expect(typeof version, `no version in ${CONFIG_PATH}`).toBe('string');
+describe('add-on fork build configuration', () => {
+  it('pins every architecture in build.yaml to node:22-bookworm-slim by digest, with no kristianp26 or :latest image', () => {
+    const match = /FROM\s+node:22-bookworm-slim@sha256:[0-9a-f]{64}/.exec(rootDockerfile);
+    expect(match, 'node:22-bookworm-slim digest not found in root Dockerfile').not.toBeNull();
+    const expectedBase = match![0].replace(/^FROM\s+/, '');
+
     const from = buildFrom(build);
     expect(Object.keys(from).sort()).toEqual([...ARCHES].sort());
     for (const arch of ARCHES) {
-      expect(from[arch], `${BUILD_PATH} build_from.${arch}`).toBe(`${IMAGE}:${version}`);
+      const value = String(from[arch]);
+      expect(value, `${BUILD_PATH} build_from.${arch}`).toBe(expectedBase);
+      expect(value).not.toContain('kristianp26');
+      expect(value).not.toContain(':latest');
     }
   });
 
-  it('lets release-please rewrite build.yaml in the same package as the add-on config', () => {
+  it('compiles the fork source in ble-scale-sync-addon/Dockerfile aligned with config.yaml version', () => {
+    const version = reportedVersion(config);
+    expect(typeof version, `no version in ${CONFIG_PATH}`).toBe('string');
+    expect(addonDockerfile).toContain('https://github.com/fstrydex/ble-scale-sync.git');
+    expect(addonDockerfile).toContain(`ARG BUILD_VERSION=${version}`);
+    expect(addonDockerfile).not.toContain('kristianp26');
+  });
+
+  it('lets release-please rewrite config.yaml in the root package', () => {
     const extra = rpConfig.packages['.']?.['extra-files'] ?? [];
     const generic = (path: string): boolean =>
       extra.some((f) => typeof f === 'object' && f.type === 'generic' && f.path === path);
-    // Both in the root package: release-please gives every extra file of a
-    // package that package's next version, so the two cannot drift apart.
     expect(generic(CONFIG_PATH), `${CONFIG_PATH} missing from extra-files`).toBe(true);
-    expect(generic(BUILD_PATH), `${BUILD_PATH} missing from extra-files`).toBe(true);
-  });
-
-  it('carries markers that move every pinned tag, and nothing else, to the next version', () => {
     const next = '98.76.54';
-    const bumped = genericUpdate(build, next);
-    for (const arch of ARCHES) {
-      expect(buildFrom(bumped)[arch], `build_from.${arch} after a release`).toBe(
-        `${IMAGE}:${next}`,
-      );
-    }
-    // The only lines that change are the three image references.
-    const before = build.split('\n');
-    const changed = bumped.split('\n').filter((line, i) => line !== before[i]);
-    expect(changed).toHaveLength(ARCHES.length);
-    // The add-on config, run through the same updater, lands on the same version.
     expect(reportedVersion(genericUpdate(config, next))).toBe(next);
   });
 });

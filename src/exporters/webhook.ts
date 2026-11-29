@@ -52,7 +52,11 @@ export class WebhookExporter implements Exporter {
   }
 
   async healthcheck(): Promise<ExportResult> {
-    return probe(this.config.url, { method: 'HEAD' });
+    const result = await probe(this.config.url, { method: 'HEAD' });
+    if (!result.success && result.error === 'HTTP 405') {
+      return { success: true, detail: `endpoint reachable; ${this.config.method}-only` };
+    }
+    return result;
   }
 
   async export(data: BodyComposition, context?: ExportContext): Promise<ExportResult> {

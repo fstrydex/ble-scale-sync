@@ -12,7 +12,8 @@ import type { WeightUnit } from '../config/schema.js';
  * `error?: undefined` on the success arm rather than omitting the property, so
  * a result can still be spread or built conditionally without a cast.
  */
-export type ExportResult = { success: true; error?: undefined } | { success: false; error: string };
+export type ExportResult =
+  { success: true; error?: undefined; detail?: string } | { success: false; error: string };
 
 /** Per-exporter outcome inside a dispatch. Same contract as ExportResult. */
 export type ExportResultDetail = { name: string } & (

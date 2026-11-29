@@ -28,6 +28,13 @@
  *     the key can change. Exit 0 the line was removed, 7 the file is not valid
  *     YAML, 8 nothing to remove (the file is not written in either case).
  *
+ *   inject-mqtt <file>
+ *     For any `type: mqtt` entry in `global_exporters` or `users[].exporters`
+ *     that does not already define `username` or `password`, inject
+ *     SUPERVISOR_MQTT_USERNAME and SUPERVISOR_MQTT_PASSWORD (from environment),
+ *     and fill `broker_url` from SUPERVISOR_MQTT_BROKER_URL only if omitted.
+ *     Exit 0 if injected, 7 if not valid YAML/mapping, 8 if nothing to inject.
+ *
  * The edits go through the `yaml` package the app itself reads config.yaml
  * with (YAML 1.2), loaded from the image's own node_modules. They used to run
  * through PyYAML, which is YAML 1.1: a load and dump of the whole document
@@ -212,6 +219,76 @@ function checkEnvRefs(path) {
   return 6;
 }
 
+function hasConfiguredValue(map, key) {
+  if (!map.has(key)) return false;
+  const node = map.get(key, true);
+  if (isScalar(node)) {
+    return node.value !== null && node.value !== undefined && node.value !== '';
+  }
+  return true;
+}
+
+function injectMqtt(path) {
+  const { doc } = load(path);
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return 7;
+  try {
+    doc.toJS();
+  } catch {
+    return 7;
+  }
+
+  const brokerUrl = process.env.SUPERVISOR_MQTT_BROKER_URL ?? '';
+  const username = process.env.SUPERVISOR_MQTT_USERNAME ?? '';
+  const password = process.env.SUPERVISOR_MQTT_PASSWORD ?? '';
+
+  const lists = [];
+  const globalExporters = doc.contents.get('global_exporters', true);
+  if (isSeq(globalExporters)) lists.push(globalExporters);
+  for (const user of usersOf(doc)) {
+    const userExporters = user.get('exporters', true);
+    if (isSeq(userExporters)) lists.push(userExporters);
+  }
+
+  let injected = 0;
+  for (const list of lists) {
+    for (const entry of list.items) {
+      if (!isMap(entry)) continue;
+      const typeNode = entry.get('type', true);
+      const typeVal =
+        isScalar(typeNode) && typeof typeNode.value === 'string'
+          ? typeNode.value.trim().toLowerCase()
+          : '';
+      if (typeVal !== 'mqtt') continue;
+      if (hasConfiguredValue(entry, 'username') || hasConfiguredValue(entry, 'password')) continue;
+
+      let changed = false;
+      if (username) {
+        entry.set('username', username);
+        changed = true;
+      }
+      if (password) {
+        entry.set('password', password);
+        changed = true;
+      }
+      if (!hasConfiguredValue(entry, 'broker_url') && brokerUrl) {
+        entry.set('broker_url', brokerUrl);
+        changed = true;
+      }
+      if (changed) injected++;
+    }
+  }
+
+  if (injected === 0) return 8;
+  let text;
+  try {
+    text = doc.toString({ lineWidth: 0 });
+  } catch {
+    return 7;
+  }
+  writeFileSync(path, text);
+  return 0;
+}
+
 const [command, ...args] = process.argv.slice(2);
 let code;
 if (command === 'merge-weights' && args.length === 2) {
@@ -222,12 +299,15 @@ if (command === 'merge-weights' && args.length === 2) {
   code = checkEnvRefs(args[0]);
 } else if (command === 'drop-supervisor-token' && args.length === 1) {
   code = dropSupervisorToken(args[0]);
+} else if (command === 'inject-mqtt' && args.length === 1) {
+  code = injectMqtt(args[0]);
 } else {
   console.error(
     'Usage: addon-config.mjs merge-weights <fresh> <persistent>\n' +
       '       addon-config.mjs proxy-liveness <file> <minutes>\n' +
       '       addon-config.mjs check-env-refs <file>\n' +
-      '       addon-config.mjs drop-supervisor-token <file>',
+      '       addon-config.mjs drop-supervisor-token <file>\n' +
+      '       addon-config.mjs inject-mqtt <file>',
   );
   code = 2;
 }

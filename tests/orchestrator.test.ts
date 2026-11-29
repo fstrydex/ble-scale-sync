@@ -81,6 +81,22 @@ describe('runHealthchecks()', () => {
     expect(e1.healthcheck).toHaveBeenCalledOnce();
   });
 
+  it('logs success detail when healthcheck provides one', async () => {
+    const infoSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const e1 = mockExporter(
+        'webhook',
+        { success: true },
+        { success: true, detail: 'endpoint reachable; POST-only' },
+      );
+      await runHealthchecks([e1]);
+      const logged = infoSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+      expect(logged).toContain('webhook: OK (endpoint reachable; POST-only)');
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
   it('runs healthchecks in parallel', async () => {
     let concurrent = 0;
     let maxConcurrent = 0;

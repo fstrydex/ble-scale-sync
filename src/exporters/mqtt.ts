@@ -433,4 +433,38 @@ export class MqttExporter implements Exporter {
       { log, label: 'MQTT publish' },
     );
   }
+
+  /** Publish a diagnostic payload (e.g. an unmatched reading) to an explicit topic. */
+  async publishRaw(topic: string, payload: Record<string, unknown>): Promise<ExportResult> {
+    const { brokerUrl, qos, username, password, clientId } = this.config;
+    const body = JSON.stringify(payload);
+
+    return withRetry(
+      async () => {
+        const client = await connectOwned(
+          brokerUrl,
+          {
+            clientId: `${clientId}-unmatched`,
+            username,
+            password,
+            connectTimeout: CONNECT_TIMEOUT_MS,
+          },
+          CONNECT_TIMEOUT_MS + 2_000,
+        );
+
+        try {
+          await withTimeout(
+            client.publishAsync(topic, body, { qos, retain: false }),
+            OPERATION_TIMEOUT_MS,
+            'MQTT publish timed out',
+          );
+          log.info(`Published unmatched reading to ${topic} (qos=${qos}, retain=false).`);
+          return { success: true };
+        } finally {
+          await endQuietly(client);
+        }
+      },
+      { log, label: 'MQTT unmatched publish' },
+    );
+  }
 }

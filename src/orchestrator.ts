@@ -58,7 +58,7 @@ export async function runHealthchecks(exporters: Exporter[]): Promise<void> {
     const result = results[i];
     const name = withHealthcheck[i].name;
     if (result.status === 'fulfilled' && result.value.success) {
-      log.info(`  ${name}: OK`);
+      log.info(`  ${name}: ${result.value.detail ? `OK (${result.value.detail})` : 'OK'}`);
     } else if (result.status === 'fulfilled') {
       log.warn(`  ${name}: ${result.value.error}`);
     } else {

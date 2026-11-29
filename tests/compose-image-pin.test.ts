@@ -17,7 +17,7 @@ import { genericUpdate, lf } from './helpers/release-please-generic.js';
  *
  * The generic updater is mirrored in tests/helpers/release-please-generic.ts.
  */
-const IMAGE = 'ghcr.io/kristianp26/ble-scale-sync';
+const IMAGE = 'ghcr.io/fstrydex/ble-scale-sync';
 const COMPOSE_FILES = ['docker-compose.example.yml', 'docker-compose.mqtt-proxy.yml'];
 
 const read = (path: string): string => lf(readFileSync(resolve(path), 'utf8'));

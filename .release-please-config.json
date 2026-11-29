@@ -30,10 +30,6 @@
         },
         {
           "type": "generic",
-          "path": "ble-scale-sync-addon/build.yaml"
-        },
-        {
-          "type": "generic",
           "path": "docker-compose.example.yml"
         },
         {

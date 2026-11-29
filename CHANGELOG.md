@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.42.1](https://github.com/fstrydex/ble-scale-sync/compare/v1.42.0...v1.42.1) (2026-11-29)
+
+
+### Added
+
+* **scales:** add native Hume Health Body Pod 2 8-electrode segmental adapter with 39-metric calculation and extended payload export
+* **config:** add per-user `markers` multi-marker user matching (`impedance_ohm`, `body_fat_pct`, `muscle_mass_kg`, `bone_mass_kg`, `water_pct`, `require_impedance_match`) and `unmatched_mqtt_topic`
+* **addon:** auto-inject Supervisor MQTT credentials into `custom_config: true` runtime configs when omitted
+
+### Fixed
+
+* **addon:** build add-on image directly from fork source instead of upstream prebuilt image
+* **webhook:** treat HTTP 405 Method Not Allowed on HEAD healthchecks as reachable for POST-only endpoints
+
 ## [1.42.0](https://github.com/KristianP26/ble-scale-sync/compare/v1.41.0...v1.42.0) (2026-11-19)
 
 

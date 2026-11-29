@@ -5,6 +5,8 @@ import type { Exporter } from '../../src/interfaces/exporter.js';
 import type { RawReading } from '../../src/ble/shared.js';
 import { BodyPod2Adapter, type BodyPod2RawData } from '../../src/scales/body-pod-2.js';
 import type { ScaleReading } from '../../src/interfaces/scale-adapter.js';
+import { AppConfigSchema } from '../../src/config/schema.js';
+import { collectUnknownKeys } from '../../src/config/unknown-keys.js';
 
 vi.spyOn(console, 'log').mockImplementation(() => {});
 vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -270,5 +272,95 @@ describe('multi-marker matching in processReading', () => {
     const [, , exportCtx] = vi.mocked(dispatchExports).mock.calls[0];
     expect(exportCtx?.userSlug).toBe('user-b');
     expect(exportCtx?.historical).toBe(true);
+  });
+
+  it('publishes to unmatched_mqtt_topic when multi-user reading matches no user and stops without exporting', async () => {
+    const ctx = makeCtx([
+      { ...userA, markers: { ...userA.markers!, require_impedance_match: true } },
+      { ...userB, markers: { ...userB.markers!, require_impedance_match: true } },
+    ]);
+    ctx.config.unknown_user = 'log';
+    ctx.config.unmatched_mqtt_topic = 'scale/unmatched';
+
+    const publishRaw = vi.fn(async () => ({ success: true as const }));
+    const mqttExporter = {
+      name: 'mqtt',
+      export: vi.fn(async () => ({ success: true as const })),
+      publishRaw,
+    };
+
+    const reading: ScaleReading<BodyPod2RawData> = {
+      weight: 95.0,
+      impedance: 0,
+      scaleComposition: { complete: true },
+    };
+
+    await processReading(
+      ctx,
+      { reading, adapter },
+      {
+        getExportersForUser: () => [mqttExporter],
+      },
+    );
+
+    expect(dispatchExports).not.toHaveBeenCalled();
+    expect(publishRaw).toHaveBeenCalledTimes(1);
+    expect(publishRaw).toHaveBeenCalledWith(
+      'scale/unmatched',
+      expect.objectContaining({
+        weight: 95.0,
+        impedance: 0,
+        scale: 'Body Pod 2',
+        reason: 'no_matching_user',
+      }),
+    );
+  });
+
+  it('does not publish to unmatched_mqtt_topic in dryRun mode', async () => {
+    const ctx = makeCtx([{ ...userA }, { ...userB }]);
+    ctx.dryRun = true;
+    ctx.config.unknown_user = 'log';
+    ctx.config.unmatched_mqtt_topic = 'scale/unmatched';
+
+    const publishRaw = vi.fn(async () => ({ success: true as const }));
+    const mqttExporter = {
+      name: 'mqtt',
+      export: vi.fn(async () => ({ success: true as const })),
+      publishRaw,
+    };
+
+    await processReading(
+      ctx,
+      { reading: { weight: 120.0, impedance: 500 }, adapter },
+      {
+        getExportersForUser: () => [mqttExporter],
+      },
+    );
+
+    expect(publishRaw).not.toHaveBeenCalled();
+  });
+
+  it('validates unmatched_mqtt_topic in schema and unknown-key check', () => {
+    const raw = {
+      version: 1,
+      unmatched_mqtt_topic: 'scale/unmatched',
+      users: [
+        {
+          name: 'Example',
+          slug: 'example',
+          height: 175,
+          birth_date: '1990-01-01',
+          gender: 'male',
+          is_athlete: false,
+          weight_range: { min: 70, max: 85 },
+          markers: { impedance_ohm: { min: 450, max: 550 } },
+        },
+      ],
+    };
+    expect(collectUnknownKeys(raw)).toEqual([]);
+    expect(AppConfigSchema.safeParse(raw).success).toBe(true);
+    expect(AppConfigSchema.safeParse({ ...raw, unmatched_mqtt_topic: 'scale/#' }).success).toBe(
+      false,
+    );
   });
 });

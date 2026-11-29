@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -1601,5 +1602,227 @@ describe.skipIf(!SHELL)('run.sh Bluetooth adapter reset', () => {
     expect(out).toContain('Resetting Bluetooth adapter (hci0)');
     expect(out).toContain('btmgmt --index 0 power off');
     expect(out).toContain('Bluetooth adapter reset OK');
+  });
+});
+
+describe('addon-config.mjs inject-mqtt', () => {
+  function runInject(
+    fileContent: string,
+    env: Record<string, string>,
+  ): { status: number | null; after: string; err: string } {
+    return withTempDir((dir) => {
+      const file = join(dir, 'config.yaml');
+      writeFileSync(file, fileContent);
+      const res = spawnSync(process.execPath, [ADDON_CONFIG, 'inject-mqtt', file], {
+        encoding: 'utf8',
+        env: { ...process.env, ...env },
+      });
+      return {
+        status: res.status,
+        after: readFileSync(file, 'utf8'),
+        err: res.stderr,
+      };
+    });
+  }
+
+  const SUP_ENV = {
+    SUPERVISOR_MQTT_BROKER_URL: 'mqtt://core-mosquitto:1883',
+    SUPERVISOR_MQTT_USERNAME: 'addons',
+    SUPERVISOR_MQTT_PASSWORD: 'supervisor-secret-pass',
+  };
+
+  it('injects Supervisor credentials and missing broker_url into global_exporters and users[].exporters', () => {
+    const input = [
+      'version: 1',
+      'global_exporters:',
+      '  - type: mqtt',
+      '    topic: scale/body',
+      'users:',
+      '  - name: "Example"',
+      '    slug: "example"',
+      '    exporters:',
+      '      - type: mqtt',
+      '        broker_url: mqtt://custom-host:1883',
+      '        topic: scale/user',
+      '      - type: webhook',
+      '        url: http://example.test/hook',
+      '',
+    ].join('\n');
+
+    const r = runInject(input, SUP_ENV);
+    expect(r.status).toBe(0);
+    expect(r.err).toBe('');
+    const parsed = parse(r.after) as {
+      global_exporters: Record<string, unknown>[];
+      users: Array<{ exporters: Record<string, unknown>[] }>;
+    };
+    expect(parsed.global_exporters[0]).toMatchObject({
+      type: 'mqtt',
+      topic: 'scale/body',
+      broker_url: 'mqtt://core-mosquitto:1883',
+      username: 'addons',
+      password: 'supervisor-secret-pass',
+    });
+    expect(parsed.users[0].exporters[0]).toMatchObject({
+      type: 'mqtt',
+      broker_url: 'mqtt://custom-host:1883',
+      topic: 'scale/user',
+      username: 'addons',
+      password: 'supervisor-secret-pass',
+    });
+    expect(parsed.users[0].exporters[1]).toEqual({
+      type: 'webhook',
+      url: 'http://example.test/hook',
+    });
+  });
+
+  it('does not overwrite explicit username or password in custom config', () => {
+    const input = [
+      'version: 1',
+      'global_exporters:',
+      '  - type: mqtt',
+      '    broker_url: mqtt://manual:1883',
+      '    username: manual-user',
+      '    password: manual-password',
+      '',
+    ].join('\n');
+
+    const r = runInject(input, SUP_ENV);
+    expect(r.status).toBe(8);
+    expect(r.after).toBe(input);
+  });
+
+  it('does not clobber explicit partial credentials or unrelated YAML types', () => {
+    const input = [
+      'version: 1',
+      'ble:',
+      '  scale_mac: 12:34:56:12:34:56',
+      'users:',
+      '  - name: "No"',
+      '    slug: no',
+      '    beurer_pin: 0123',
+      'global_exporters:',
+      '  - type: mqtt',
+      '    username: only-user',
+      '  - type: mqtt',
+      '    topic: scale/inject-me',
+      '',
+    ].join('\n');
+
+    const r = runInject(input, {
+      ...SUP_ENV,
+      SUPERVISOR_MQTT_PASSWORD: 'p'.repeat(120),
+    });
+    expect(r.status).toBe(0);
+    const parsed = parse(r.after) as {
+      ble: { scale_mac: string };
+      users: Array<{ slug: unknown; beurer_pin: unknown }>;
+      global_exporters: Record<string, unknown>[];
+    };
+    expect(parsed.ble.scale_mac).toBe('12:34:56:12:34:56');
+    expect(parsed.users[0].slug).toBe('no');
+    expect(parsed.users[0].beurer_pin).toBe(123);
+    expect(parsed.global_exporters[0]).toEqual({ type: 'mqtt', username: 'only-user' });
+    expect(parsed.global_exporters[1]).toMatchObject({
+      type: 'mqtt',
+      topic: 'scale/inject-me',
+      broker_url: 'mqtt://core-mosquitto:1883',
+      username: 'addons',
+      password: 'p'.repeat(120),
+    });
+  });
+
+  it('exits 7 without touching invalid YAML', () => {
+    const bad = 'global_exporters: [unclosed\n';
+    const r = runInject(bad, SUP_ENV);
+    expect(r.status).toBe(7);
+    expect(r.after).toBe(bad);
+  });
+});
+
+describe.skipIf(!SHELL || !JQ)('run.sh custom_config Supervisor MQTT auto-injection', () => {
+  it('injects credentials into the runtime copy, leaves /share untouched, and never logs the password', () => {
+    withTempDir((raw) => {
+      const dir = raw.replace(/\\/g, '/');
+      const stub = `${dir}/stub`;
+      mkdirSync(stub);
+      const replyBody = JSON.stringify({
+        result: 'ok',
+        data: {
+          host: 'core-mosquitto',
+          port: 1883,
+          username: 'addons',
+          password: 'super-secret-mqtt-password-xyz',
+        },
+      });
+      writeFileSync(`${stub}/curl`, `#!/bin/sh\nprintf '%s\\n200' '${replyBody}'\n`);
+      chmodSync(`${stub}/curl`, 0o755);
+
+      const shareFile = `${dir}/share-config.yaml`;
+      const freshFile = `${dir}/fresh-config.yaml`;
+      const shareContent = [
+        'version: 1',
+        'global_exporters:',
+        '  - type: mqtt',
+        '    topic: scale/body',
+        'users:',
+        '  - name: "Example"',
+        '    slug: "example"',
+        '    height: 175',
+        '    birth_date: "1990-01-01"',
+        '    gender: male',
+        '    weight_range: { min: 70, max: 85 }',
+        '',
+      ].join('\n');
+      writeFileSync(shareFile, shareContent);
+      writeFileSync(
+        `${dir}/options.json`,
+        JSON.stringify({ custom_config: true, mqtt_auto: true }),
+      );
+
+      const readers = /# >>> option readers\n([\s\S]*?)# <<< option readers/.exec(RUN_SH)![1];
+      const mode = /# >>> mode\n([\s\S]*?)# <<< mode/.exec(RUN_SH)![1];
+      const inject = /# >>> custom mqtt inject\n([\s\S]*?)# <<< custom mqtt inject/.exec(
+        RUN_SH,
+      )![1];
+
+      const script = [
+        'set -e',
+        'log() { echo "[ble-scale-sync] $*"; }',
+        `OPTIONS='${dir}/options.json'`,
+        `CUSTOM_PATH='${shareFile}'`,
+        `FRESH='${freshFile}'`,
+        `ADDON_CONFIG='${ADDON_CONFIG.replace(/\\/g, '/')}'`,
+        'cp "$CUSTOM_PATH" "$FRESH"',
+        readers,
+        mode,
+        inject,
+      ].join('\n');
+
+      const res = spawnSync(SHELL!, ['-c', script], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${stub}:${process.env.PATH}`,
+          SUPERVISOR_TOKEN: 'sup-token-123',
+        },
+      });
+
+      expect(res.status, res.stderr).toBe(0);
+      expect(res.stderr).toBe('');
+      expect(res.stdout).toContain(
+        '[ble-scale-sync] MQTT auto-detected and injected into custom config: mqtt://core-mosquitto:1883',
+      );
+      expect(res.stdout).not.toContain('super-secret-mqtt-password-xyz');
+      expect(readFileSync(shareFile, 'utf8')).toBe(shareContent);
+      const patched = parse(readFileSync(freshFile, 'utf8')) as {
+        global_exporters: Record<string, unknown>[];
+      };
+      expect(patched.global_exporters[0]).toMatchObject({
+        type: 'mqtt',
+        broker_url: 'mqtt://core-mosquitto:1883',
+        username: 'addons',
+        password: 'super-secret-mqtt-password-xyz',
+      });
+    });
   });
 });

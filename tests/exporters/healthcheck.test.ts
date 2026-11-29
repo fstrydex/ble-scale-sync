@@ -82,12 +82,24 @@ describe('Exporter healthchecks', () => {
       });
     });
 
-    it('returns failure on non-2xx', async () => {
+    it('treats 405 Method Not Allowed on HEAD as reachable for POST-only endpoints', async () => {
+      mockFetch.mockResolvedValue({ ok: false, status: 405 });
+      const exporter = new WebhookExporter(config);
+      const result = await exporter.healthcheck();
+      expect(result).toEqual({ success: true, detail: 'endpoint reachable; POST-only' });
+    });
+
+    it('returns failure on 404 or 5xx', async () => {
       mockFetch.mockResolvedValue({ ok: false, status: 503 });
       const exporter = new WebhookExporter(config);
       const result = await exporter.healthcheck();
       expect(result.success).toBe(false);
       expect(result.error).toBe('HTTP 503');
+
+      mockFetch.mockResolvedValue({ ok: false, status: 404 });
+      const notFound = await exporter.healthcheck();
+      expect(notFound.success).toBe(false);
+      expect(notFound.error).toBe('HTTP 404');
     });
 
     it('returns failure on network error', async () => {

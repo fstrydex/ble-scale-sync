@@ -1,5 +1,5 @@
 import type { RawReading } from '../ble/shared.js';
-import type { Exporter, ExportContext } from '../interfaces/exporter.js';
+import type { Exporter, ExportContext, ExportResult } from '../interfaces/exporter.js';
 import type {
   BodyComposition,
   ScaleAdapter,
@@ -582,6 +582,49 @@ function usableReadingImpedance(reading: ScaleReading): number {
   return reading.impedance > 0 && isPlausibleImpedance(reading.impedance) ? reading.impedance : 0;
 }
 
+interface RawMqttExporter extends Exporter {
+  publishRaw(topic: string, payload: Record<string, unknown>): Promise<ExportResult>;
+}
+
+function hasPublishRaw(exporter: Exporter): exporter is RawMqttExporter {
+  return (
+    exporter.name === 'mqtt' &&
+    'publishRaw' in exporter &&
+    typeof (exporter as Partial<RawMqttExporter>).publishRaw === 'function'
+  );
+}
+
+async function publishUnmatchedReading(
+  ctx: AppContext,
+  raw: RawReading,
+  frame: Frame,
+  reason: 'ambiguous' | 'no_matching_user' | 'require_impedance_match',
+  candidateExporters: readonly Exporter[] | undefined,
+): Promise<void> {
+  const topic = ctx.config.unmatched_mqtt_topic;
+  if (!topic) return;
+  if (ctx.dryRun || candidateExporters === undefined) {
+    log.info(`Dry run. Skipping unmatched_mqtt_topic publish to ${topic}.`);
+    return;
+  }
+  const publisher = candidateExporters.find(hasPublishRaw);
+  if (!publisher) {
+    log.warn(`unmatched_mqtt_topic '${topic}' is set, but no MQTT exporter is configured.`);
+    return;
+  }
+  const payload: Record<string, unknown> = {
+    timestamp: frame.measuredAt.toISOString(),
+    weight: frame.reading.weight,
+    impedance: frame.reading.impedance,
+    scale: raw.adapter.name,
+    reason,
+  };
+  const res = await publisher.publishRaw(topic, payload);
+  if (!res.success) {
+    log.warn(`Failed to publish unmatched reading to ${topic}: ${res.error}`);
+  }
+}
+
 function buildReadingMarkers(
   ctx: AppContext,
   adapter: ScaleAdapter,
@@ -640,7 +683,10 @@ async function processSingleUser(
   for (const frame of live) {
     // Before the update check and before any export, so a skipped reading
     // leaves nothing behind but the log line and the error beep.
-    if (skipMissingImpedance(ctx, user, frame.reading, '', true)) continue;
+    if (skipMissingImpedance(ctx, user, frame.reading, '', true)) {
+      await publishUnmatchedReading(ctx, raw, frame, 'require_impedance_match', exporters);
+      continue;
+    }
     if (skipOutOfRange(ctx, user, frame.reading.weight, '', true)) continue;
     items.push({ frame, user });
   }
@@ -772,6 +818,16 @@ async function processMultiUser(
     if (!match.user) {
       // matchUserByWeight has already logged its warning, if it has one.
       ctx.display?.beep(600, 150, 3);
+      const candidates = getExportersForUser
+        ? ctx.config.users.flatMap((u) => getExportersForUser(u.slug))
+        : undefined;
+      await publishUnmatchedReading(
+        ctx,
+        raw,
+        latestLive,
+        match.ambiguous ? 'ambiguous' : 'no_matching_user',
+        candidates,
+      );
     } else {
       const user = match.user;
       const prefix = `[${user.name}]`;

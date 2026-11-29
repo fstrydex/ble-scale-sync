@@ -271,6 +271,69 @@ CUSTOM_CONFIG=$(opt_bool custom_config)
 # Needed in both modes too: the adapter reset below is skipped for a proxy.
 BLE_TRANSPORT=$(opt ble_transport)
 [ -n "$BLE_TRANSPORT" ] || BLE_TRANSPORT=local
+
+fetch_supervisor_mqtt() {
+  _tries="${1:-1}"
+  SUPERVISOR_MQTT_DETECTED=false
+  SUPERVISOR_MQTT_BROKER_URL=""
+  SUPERVISOR_MQTT_USERNAME=""
+  SUPERVISOR_MQTT_PASSWORD=""
+  if [ -z "$SUPERVISOR_TOKEN" ]; then
+    log "No SUPERVISOR_TOKEN, MQTT auto-detection unavailable"
+    return 0
+  fi
+  # The HTTP status is appended on its own line so a refusal can be told
+  # apart from "no broker installed". Both used to collapse into the same
+  # "auto-detection failed" line, which is how a missing `services:
+  # mqtt:want` declaration (every call answered 403) went unnoticed.
+  # Bounded, because nothing else in this script is: a Supervisor API that
+  # accepts the connection and never answers would otherwise hold the
+  # add-on here, before the app (and its health heartbeat) ever starts. A
+  # timeout reports status 000, the "did not answer" case below.
+  while :; do
+    MQTT_RESP=$(curl -s -w '\n%{http_code}' --connect-timeout 5 --max-time 10 \
+      -H "Authorization: Bearer $SUPERVISOR_TOKEN" \
+      http://supervisor/services/mqtt 2>/dev/null || true)
+    MQTT_HTTP=$(printf '%s\n' "$MQTT_RESP" | tail -n 1)
+    _tries=$((_tries - 1))
+    case "$MQTT_HTTP" in
+      000 | "" | 5??) [ "$_tries" -gt 0 ] || break ;;
+      *) break ;;
+    esac
+    log "MQTT auto-detection: no answer from the Supervisor (HTTP ${MQTT_HTTP:-000}), trying again in 5s."
+    sleep 5
+  done
+  MQTT_INFO=$(printf '%s\n' "$MQTT_RESP" | sed '$d')
+  [ -n "$MQTT_INFO" ] || MQTT_INFO='{}'
+  MQTT_HOST=$(echo "$MQTT_INFO" | jq -r '.data.host // empty' 2>/dev/null || true)
+  MQTT_PORT=$(echo "$MQTT_INFO" | jq -r '.data.port // empty' 2>/dev/null || true)
+  AUTO_USER=$(echo "$MQTT_INFO" | jq -r '.data.username // empty' 2>/dev/null || true)
+  AUTO_PASS=$(echo "$MQTT_INFO" | jq -r '.data.password // empty' 2>/dev/null || true)
+
+  if [ "$MQTT_HTTP" = "200" ] && [ -n "$MQTT_HOST" ]; then
+    SUPERVISOR_MQTT_BROKER_URL="mqtt://${MQTT_HOST}:${MQTT_PORT:-1883}"
+    SUPERVISOR_MQTT_USERNAME="${AUTO_USER}"
+    SUPERVISOR_MQTT_PASSWORD="${AUTO_PASS}"
+    SUPERVISOR_MQTT_DETECTED=true
+  else
+    # Only the error message is logged, never the body: on success the
+    # body carries the broker password.
+    MQTT_ERR=$(echo "$MQTT_INFO" | jq -r '.message // empty' 2>/dev/null || true)
+    case "$MQTT_HTTP" in
+      403)
+        log "MQTT auto-detection refused by the Supervisor (HTTP 403${MQTT_ERR:+: $MQTT_ERR})."
+        log "This add-on build does not declare the mqtt service; please report it. Using manual settings."
+        ;;
+      000 | "")
+        log "MQTT auto-detection failed: the Supervisor API did not answer. Using manual settings."
+        ;;
+      *)
+        log "MQTT auto-detection failed (HTTP $MQTT_HTTP${MQTT_ERR:+: $MQTT_ERR})."
+        log "Is the Mosquitto broker add-on installed and running? Using manual settings."
+        ;;
+    esac
+  fi
+}
 # <<< mode
 
 # ── Custom config mode ──────────────────────────────────────────────────────
@@ -388,6 +451,25 @@ if [ "$CUSTOM_CONFIG" = "true" ]; then
         ;;
     esac
   fi
+  # >>> custom mqtt inject
+  MQTT_AUTO=$(opt_bool_default_true mqtt_auto)
+  if [ "$MQTT_AUTO" = "true" ]; then
+    fetch_supervisor_mqtt 1
+    if [ "$SUPERVISOR_MQTT_DETECTED" = "true" ]; then
+      _imrc=0
+      SUPERVISOR_MQTT_BROKER_URL="$SUPERVISOR_MQTT_BROKER_URL" \
+        SUPERVISOR_MQTT_USERNAME="$SUPERVISOR_MQTT_USERNAME" \
+        SUPERVISOR_MQTT_PASSWORD="$SUPERVISOR_MQTT_PASSWORD" \
+        node "$ADDON_CONFIG" inject-mqtt "$FRESH" 2>/dev/null || _imrc=$?
+      case "$_imrc" in
+        0) log "MQTT auto-detected and injected into custom config: $SUPERVISOR_MQTT_BROKER_URL" ;;
+        8) ;;
+        7) log "WARNING: could not inject Supervisor MQTT credentials: $CUSTOM_PATH is not valid YAML." ;;
+        *) log "WARNING: could not inject Supervisor MQTT credentials into $CUSTOM_PATH." ;;
+      esac
+    fi
+  fi
+  # <<< custom mqtt inject
 else
 
   # >>> generate config
@@ -587,68 +669,19 @@ else
   fi
   MQTT_DETECTED=false
   if [ "$MQTT_AUTO" = "true" ] && { [ "$MQTT_ENABLED" = "true" ] || [ "$MQTT_FOR_PROXY" = "true" ]; }; then
-    if [ -n "$SUPERVISOR_TOKEN" ]; then
-      # The HTTP status is appended on its own line so a refusal can be told
-      # apart from "no broker installed". Both used to collapse into the same
-      # "auto-detection failed" line, which is how a missing `services:
-      # mqtt:want` declaration (every call answered 403) went unnoticed.
-      # Bounded, because nothing else in this script is: a Supervisor API that
-      # accepts the connection and never answers would otherwise hold the
-      # add-on here, before the app (and its health heartbeat) ever starts. A
-      # timeout reports status 000, the "did not answer" case below.
-      #
-      # Without a broker the ESP32 proxy cannot start, and the add-on stops
-      # before its restart loop, so for the proxy a Supervisor that did not
-      # answer or failed (000, 5xx) is asked twice more. Its other answers do
-      # not change on a retry: 400 means no broker, 403 a broken build.
-      _tries=1
-      [ "$MQTT_FOR_PROXY" != "true" ] || _tries=3
-      while :; do
-        MQTT_RESP=$(curl -s -w '\n%{http_code}' --connect-timeout 5 --max-time 10 \
-          -H "Authorization: Bearer $SUPERVISOR_TOKEN" \
-          http://supervisor/services/mqtt 2>/dev/null || true)
-        MQTT_HTTP=$(printf '%s\n' "$MQTT_RESP" | tail -n 1)
-        _tries=$((_tries - 1))
-        case "$MQTT_HTTP" in
-          000 | "" | 5??) [ "$_tries" -gt 0 ] || break ;;
-          *) break ;;
-        esac
-        log "MQTT auto-detection: no answer from the Supervisor (HTTP ${MQTT_HTTP:-000}), trying again in 5s."
-        sleep 5
-      done
-      MQTT_INFO=$(printf '%s\n' "$MQTT_RESP" | sed '$d')
-      [ -n "$MQTT_INFO" ] || MQTT_INFO='{}'
-      MQTT_HOST=$(echo "$MQTT_INFO" | jq -r '.data.host // empty' 2>/dev/null || true)
-      MQTT_PORT=$(echo "$MQTT_INFO" | jq -r '.data.port // empty' 2>/dev/null || true)
-      AUTO_USER=$(echo "$MQTT_INFO" | jq -r '.data.username // empty' 2>/dev/null || true)
-      AUTO_PASS=$(echo "$MQTT_INFO" | jq -r '.data.password // empty' 2>/dev/null || true)
-
-      if [ "$MQTT_HTTP" = "200" ] && [ -n "$MQTT_HOST" ]; then
-        MQTT_BROKER_URL="mqtt://${MQTT_HOST}:${MQTT_PORT:-1883}"
-        MQTT_USERNAME="${AUTO_USER}"
-        MQTT_PASSWORD="${AUTO_PASS}"
-        MQTT_DETECTED=true
-        log "MQTT auto-detected: $MQTT_BROKER_URL"
-      else
-        # Only the error message is logged, never the body: on success the
-        # body carries the broker password.
-        MQTT_ERR=$(echo "$MQTT_INFO" | jq -r '.message // empty' 2>/dev/null || true)
-        case "$MQTT_HTTP" in
-          403)
-            log "MQTT auto-detection refused by the Supervisor (HTTP 403${MQTT_ERR:+: $MQTT_ERR})."
-            log "This add-on build does not declare the mqtt service; please report it. Using manual settings."
-            ;;
-          000 | "")
-            log "MQTT auto-detection failed: the Supervisor API did not answer. Using manual settings."
-            ;;
-          *)
-            log "MQTT auto-detection failed (HTTP $MQTT_HTTP${MQTT_ERR:+: $MQTT_ERR})."
-            log "Is the Mosquitto broker add-on installed and running? Using manual settings."
-            ;;
-        esac
-      fi
-    else
-      log "No SUPERVISOR_TOKEN, MQTT auto-detection unavailable"
+    # Without a broker the ESP32 proxy cannot start, and the add-on stops
+    # before its restart loop, so for the proxy a Supervisor that did not
+    # answer or failed (000, 5xx) is asked twice more. Its other answers do
+    # not change on a retry: 400 means no broker, 403 a broken build.
+    _tries=1
+    [ "$MQTT_FOR_PROXY" != "true" ] || _tries=3
+    fetch_supervisor_mqtt "$_tries"
+    if [ "$SUPERVISOR_MQTT_DETECTED" = "true" ]; then
+      MQTT_BROKER_URL="$SUPERVISOR_MQTT_BROKER_URL"
+      MQTT_USERNAME="$SUPERVISOR_MQTT_USERNAME"
+      MQTT_PASSWORD="$SUPERVISOR_MQTT_PASSWORD"
+      MQTT_DETECTED=true
+      log "MQTT auto-detected: $MQTT_BROKER_URL"
     fi
   fi
 
@@ -1227,6 +1260,11 @@ fi
 # exec inside the background subshell, so the PID in $! is the app itself and
 # the TERM below reaches it. tests/addon-run-sh.test.ts runs the block between
 # the markers with a stub in place of this function.
+if [ -z "${APP_BUILD_REF:-}" ] && [ -f /app/.fork-rev ]; then
+  APP_BUILD_REF=$(tr -d '[:space:]' < /app/.fork-rev)
+  export APP_BUILD_REF
+fi
+
 start_app() { exec node dist/index.js --config "$CONFIG"; }
 
 # >>> app supervisor

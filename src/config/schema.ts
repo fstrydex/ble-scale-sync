@@ -586,6 +586,13 @@ const AppConfigObjectSchema = z.object({
       });
     }),
   global_exporters: z.array(ExporterEntrySchema).optional(),
+  unmatched_mqtt_topic: z
+    .string()
+    .min(1, 'unmatched_mqtt_topic must not be empty')
+    .refine((v) => !/[+#]/.test(v), {
+      message: 'unmatched_mqtt_topic must not contain MQTT wildcards (+ or #)',
+    })
+    .optional(),
   runtime: RuntimeSchema.optional(),
   docker: DockerSchema.optional(),
   update_check: z.boolean().default(true),

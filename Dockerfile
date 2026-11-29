@@ -81,7 +81,7 @@ LABEL org.opencontainers.image.title="BLE Scale Sync" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${VCS_REF}" \
-      org.opencontainers.image.source="https://github.com/KristianP26/ble-scale-sync" \
+      org.opencontainers.image.source="https://github.com/fstrydex/ble-scale-sync" \
       org.opencontainers.image.licenses="GPL-3.0"
 
 # Surface the build identity at runtime. OCI labels cannot be read from inside a

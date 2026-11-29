@@ -30,6 +30,7 @@ const HOT_RELOADABLE = [
   'out_of_range',
   'users',
   'global_exporters',
+  'unmatched_mqtt_topic',
   'update_check',
   'scale.weight_unit',
   'scale.height_unit',
