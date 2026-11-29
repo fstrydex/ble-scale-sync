@@ -1,7 +1,8 @@
-# Pin the multi-arch Debian Node 22 base image by digest so the Home Assistant
-# add-on always builds cleanly from this fork's own source without pulling any
-# upstream KristianP26 or prebuilt GHCR image.
+# Explicit Debian Bookworm + Node 22 base image for every architecture in
+# config.yaml. Use tag-only references (no @sha256 digest) because Home
+# Assistant Supervisor's build.yaml validator rejects digest suffixes and
+# falls back to ghcr.io/home-assistant/base:latest (Alpine).
 build_from:
-  amd64: node:22-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
-  aarch64: node:22-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
-  armv7: node:22-bookworm-slim@sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
+  amd64: node:22-bookworm-slim
+  aarch64: node:22-bookworm-slim
+  armv7: node:22-bookworm-slim

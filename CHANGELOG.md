@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.42.2](https://github.com/fstrydex/ble-scale-sync/compare/v1.42.1...v1.42.2) (2026-11-29)
+
+
+### Fixed
+
+* **addon:** map `build.yaml` to tag-only `node:22-bookworm-slim` (without `@sha256:` digest) so Home Assistant Supervisor does not fall back to Alpine `ghcr.io/home-assistant/base:latest`
+* **addon:** set `ARG BUILD_FROM=node:22-bookworm-slim` default in `ble-scale-sync-addon/Dockerfile`
+
 ## [1.42.1](https://github.com/fstrydex/ble-scale-sync/compare/v1.42.0...v1.42.1) (2026-11-29)
 
 

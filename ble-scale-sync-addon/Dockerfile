@@ -1,8 +1,8 @@
-ARG BUILD_FROM
+ARG BUILD_FROM=node:22-bookworm-slim
 FROM ${BUILD_FROM} AS fork-build
 
 USER root
-ARG BUILD_VERSION=1.42.1
+ARG BUILD_VERSION=1.42.2
 ARG FORK_REPO=https://github.com/fstrydex/ble-scale-sync.git
 ARG FORK_REF=main
 
@@ -52,7 +52,7 @@ FROM ${BUILD_FROM}
 # HA add-ons run as root (/data/ is root-owned by the Supervisor)
 USER root
 
-ARG BUILD_VERSION=1.42.1
+ARG BUILD_VERSION=1.42.2
 ENV APP_BUILD_CHANNEL="fork-${BUILD_VERSION}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
