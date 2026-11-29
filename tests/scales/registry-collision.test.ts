@@ -62,6 +62,11 @@ const FIXTURES: Record<string, BleDeviceInfo> = {
     },
   },
   'Senssun Fat Scale': { localName: 'senssun fat', serviceUuids: [] },
+  'Body Pod 2': {
+    localName: 'Body Pod 2',
+    serviceUuids: ['fff0', '1812'],
+    manufacturerData: { id: 0x0061, data: Buffer.from([0x01, 0x02]) },
+  },
   'QN Scale': { localName: 'QN-Scale', serviceUuids: ['fff0'] },
   // #191: a real ES-WBE28 advertises SIG WSS/BCS (0x181D/0x181B) and no QN
   // vendor service, so QN now defers and it resolves to RenphoScaleAdapter.
@@ -946,6 +951,19 @@ const POST_DISCOVERY: PostDiscoveryCase[] = [
     gatt: { ...PICOOC_CQ_GATT, advertisedServicesKnown: known },
     expected: undefined,
   })),
+  {
+    label: 'Body Pod 2 (fff0 + 1812, fff1 + fff2 + fff4, 0x0061)',
+    advertised: {
+      localName: 'Body Pod 2',
+      serviceUuids: ['fff0', '1812'],
+      manufacturerData: { id: 0x0061, data: Buffer.from([0x01, 0x02]) },
+    },
+    gatt: {
+      serviceUuids: [0x1800, 0x1801, 0x1812, 0xfff0].map(uuid16),
+      characteristicUuids: [0xfff1, 0xfff2, 0xfff4].map(uuid16),
+    },
+    expected: 'Body Pod 2',
+  },
 ];
 
 describe('post-discovery collision guard', () => {

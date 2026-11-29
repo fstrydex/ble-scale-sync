@@ -122,7 +122,8 @@ const HA_METRICS = [
 const HA_METRIC_DEFS: readonly HaMetricDef[] = HA_METRICS;
 
 type CoveredMetricKey = (typeof HA_METRICS)[number]['key'];
-const _haMetricsAreComplete: Record<Exclude<keyof MqttStatePayload, CoveredMetricKey>, never> = {};
+type ScalarMqttStateKey = Exclude<keyof MqttStatePayload, 'extended'>;
+const _haMetricsAreComplete: Record<Exclude<ScalarMqttStateKey, CoveredMetricKey>, never> = {};
 void _haMetricsAreComplete;
 
 export const mqttSchema: ExporterSchema = {

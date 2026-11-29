@@ -21,13 +21,16 @@ export interface MetricDef {
 /** A segment impedance (#497): ohm, only from a scale that sent it, diagnostic. */
 const SEGMENT = { decimals: 1, optional: true, diagnostic: true } as const;
 
+/** Scalar BodyComposition keys (excludes the structured `extended` payload). */
+export type ScalarMetricKey = Exclude<keyof BodyComposition, 'extended'>;
+
 /**
- * Every BodyComposition field, in the order the CSV, JSONL, InfluxDB and the
+ * Every scalar BodyComposition field, in the order the CSV, JSONL, InfluxDB and the
  * reading log use, with its CSV column and the decimals a float metric is
- * written with (an integer metric has none). A Record, so a field added to
+ * written with (an integer metric has none). A Record, so a scalar field added to
  * BodyComposition does not compile until it is listed here.
  */
-export const METRICS: Record<keyof BodyComposition, MetricDef> = {
+export const METRICS: Record<ScalarMetricKey, MetricDef> = {
   weight: { column: 'weight', decimals: 2 },
   impedance: { column: 'impedance' },
   bmi: { column: 'bmi', decimals: 1 },
@@ -52,12 +55,12 @@ export const METRICS: Record<keyof BodyComposition, MetricDef> = {
   impedanceRightLeg100kHz: { ...SEGMENT, column: 'impedance_right_leg_100khz' },
 };
 
-export const METRIC_KEYS = Object.keys(METRICS) as ReadonlyArray<keyof BodyComposition>;
+export const METRIC_KEYS = Object.keys(METRICS) as ReadonlyArray<ScalarMetricKey>;
 
 /** The fields every payload carries, by the type: the ones that are not optional. */
 export type CoreMetricKey = {
-  [K in keyof BodyComposition]-?: undefined extends BodyComposition[K] ? never : K;
-}[keyof BodyComposition];
+  [K in ScalarMetricKey]-?: undefined extends BodyComposition[K] ? never : K;
+}[ScalarMetricKey];
 
 /** The CSV columns: the metrics every payload carries, in METRICS order. */
 export const CSV_METRIC_KEYS: ReadonlyArray<CoreMetricKey> = METRIC_KEYS.filter(

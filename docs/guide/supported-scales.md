@@ -5,7 +5,7 @@ description: Every BLE smart scale brand and model BLE Scale Sync reads, how to 
 
 # Supported scales
 
-BLE Scale Sync has **42 protocol adapters**, plus a catch-all for any scale that follows the Bluetooth weight-scale specification. Most adapters cover several rebrands.
+BLE Scale Sync has **43 protocol adapters**, plus a catch-all for any scale that follows the Bluetooth weight-scale specification. Most adapters cover several rebrands.
 
 Three scale families have their own guide:
 

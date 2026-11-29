@@ -1,4 +1,5 @@
 import type { ScaleAdapter } from '../interfaces/scale-adapter.js';
+import { BodyPod2Adapter } from './body-pod-2.js';
 import { QnScaleAdapter } from './qn-scale/index.js';
 import { RenphoScaleAdapter } from './renpho.js';
 import { RenphoEs26bbAdapter } from './renpho-es26bb.js';
@@ -57,6 +58,9 @@ export const adapters: ScaleAdapter[] = [
   // only with an address starting 0xFF; the reverse cannot happen (#408).
   new EufyC20P3Adapter(),
   new SenssunAdapter(),
+  // Hume Health Body Pod 2 (0xFFF0 / 0x0061 / 0xFFF4): must precede QN Scale
+  // and Inlife so 0xFFF0 never misclassifies it.
+  new BodyPod2Adapter(),
   new QnScaleAdapter(),
   new RenphoScaleAdapter(),
   // Renpho R-MSC04 (#117/#265): 55AA-framed weight on service 0x1A10. Matched by

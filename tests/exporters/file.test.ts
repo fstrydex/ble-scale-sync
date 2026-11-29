@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FileExporter } from '../../src/exporters/file.js';
 import type { FileConfig } from '../../src/exporters/config.js';
 import type { BodyComposition } from '../../src/interfaces/scale-adapter.js';
+import { computeBodyPod2Composition } from '../../src/scales/body-pod-2.js';
 
 vi.mock('node:fs', () => ({
   existsSync: vi.fn(),
@@ -190,6 +191,35 @@ describe('FileExporter', () => {
 
       const line = vi.mocked(fs.appendFileSync).mock.calls[0][1] as string;
       expect(Object.keys(JSON.parse(line))).not.toContain('skeletalMusclePercent');
+      expect(Object.keys(JSON.parse(line))).not.toContain('extended');
+    });
+
+    it('preserves extended segmental payload in JSONL while keeping CSV columns unchanged', async () => {
+      const extended = computeBodyPod2Composition(
+        [379.8, 351.3, 24.1, 241.6, 248.8],
+        [322.5, 301.7, 22.9, 214.1, 218.1],
+        54.7,
+        { height: 165, age: 30, gender: 'female', isAthlete: false },
+      );
+      const ts = new Date('2026-10-23T08:00:00Z');
+
+      const jsonlExporter = new FileExporter(jsonlConfig);
+      await jsonlExporter.export({ ...samplePayload, extended }, { timestamp: ts });
+      const jsonlLine = vi.mocked(fs.appendFileSync).mock.calls[0][1] as string;
+      expect(JSON.parse(jsonlLine).extended).toEqual(extended);
+
+      vi.clearAllMocks();
+      vi.mocked(fs.existsSync).mockReturnValue(false);
+      vi.mocked(fs.statSync).mockReturnValue({ size: 0 } as ReturnType<typeof fs.statSync>);
+
+      const csvExporter = new FileExporter(csvConfig);
+      await csvExporter.export({ ...samplePayload, extended }, { timestamp: ts });
+      const [header, row] = vi.mocked(fs.appendFileSync).mock.calls.map((c) => c[1] as string);
+      expect(header).toBe(
+        'timestamp,weight,impedance,bmi,body_fat_percent,water_percent,bone_mass,muscle_mass,' +
+          'visceral_fat,physique_rating,bmr,metabolic_age,user\n',
+      );
+      expect(row).toBe('2026-10-23T08:00:00.000Z,72.50,485,23.1,18.5,55.2,3.1,58.4,6,5,1650,25,\n');
     });
   });
 

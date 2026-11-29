@@ -6,10 +6,10 @@ slug: ble-scale-sync
 description: >-
   Read BLE smart scales and export to Garmin Connect, MQTT (HA auto-discovery),
   InfluxDB, and more
-url: https://github.com/KristianP26/ble-scale-sync
+url: https://github.com/fstrydex/ble-scale-sync
 documentation: >-
-  https://github.com/KristianP26/ble-scale-sync/blob/main/ble-scale-sync-addon/DOCS.md
-support: https://github.com/KristianP26/ble-scale-sync/issues
+  https://github.com/fstrydex/ble-scale-sync/blob/main/ble-scale-sync-addon/DOCS.md
+support: https://github.com/fstrydex/ble-scale-sync/issues
 panel_icon: mdi:scale-bathroom
 arch:
   - amd64

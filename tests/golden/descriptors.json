@@ -82,6 +82,34 @@
     ]
   },
   {
+    "name": "Body Pod 2",
+    "match": {
+      "priority": 255,
+      "custom": true,
+      "names": {
+        "exact": [
+          "body pod 2"
+        ]
+      },
+      "manufacturerId": 97
+    },
+    "charNotifyUuid": "0000fff400001000800000805f9b34fb",
+    "charWriteUuid": "0000fff100001000800000805f9b34fb",
+    "characteristics": [
+      {
+        "service": "0000fff000001000800000805f9b34fb",
+        "uuid": "0000fff400001000800000805f9b34fb",
+        "type": "notify"
+      }
+    ],
+    "completionHoldMs": 20000,
+    "hooks": [
+      "onSessionStart",
+      "isFinal",
+      "isCompositionPending"
+    ]
+  },
+  {
     "name": "QN Scale",
     "match": {
       "priority": 250,

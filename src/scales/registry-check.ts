@@ -30,6 +30,8 @@ export interface RegistryCheckResult {
 
 /** Documented ordering invariants as priority comparisons: [higher-precedence, lower]. */
 export const ORDERING_INVARIANTS: ReadonlyArray<readonly [string, string]> = [
+  ['Body Pod 2', 'QN Scale'],
+  ['Body Pod 2', 'Inlife'],
   ['Senssun Fat Scale', 'QN Scale'],
   ['Eufy Smart Scale P2/P2 Pro', 'QN Scale'],
   // QN outranks Renpho on the shared "renpho" name. On a nameless device only

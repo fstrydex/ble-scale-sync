@@ -130,6 +130,7 @@ export class FileExporter implements Exporter {
       ...Object.fromEntries(
         METRIC_KEYS.filter((k) => data[k] !== undefined).map((k) => [k, data[k]]),
       ),
+      ...(data.extended !== undefined ? { extended: data.extended } : {}),
     };
 
     if (user) {

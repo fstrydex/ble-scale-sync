@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { MqttExporter } from '../../src/exporters/mqtt.js';
 import type { MqttConfig } from '../../src/exporters/config.js';
 import type { BodyComposition } from '../../src/interfaces/scale-adapter.js';
+import { computeBodyPod2Composition } from '../../src/scales/body-pod-2.js';
 
 const samplePayload: BodyComposition = {
   weight: 80,
@@ -301,6 +302,28 @@ describe('MqttExporter', () => {
       );
       const payload = JSON.parse(bmiCall![1] as string);
       expect(payload.state_topic).toBe('home/my-scale');
+    });
+
+    it('preserves extended segmental payload on state topic without emitting an extended HA sensor', async () => {
+      const extended = computeBodyPod2Composition(
+        [379.8, 351.3, 24.1, 241.6, 248.8],
+        [322.5, 301.7, 22.9, 214.1, 218.1],
+        54.7,
+        { height: 165, age: 30, gender: 'female', isAthlete: false },
+      );
+      const exporter = new MqttExporter({ ...defaultConfig, haDiscovery: true });
+      await exporter.export({ ...samplePayload, extended }, { timestamp: MEASURED_AT });
+
+      const discoveryTopics = fakeMqtt.publishAsync.mock.calls
+        .map((c: unknown[]) => c[0] as string)
+        .filter((t: string) => t.startsWith('homeassistant/'));
+      expect(discoveryTopics).toHaveLength(12);
+      expect(discoveryTopics.some((t: string) => t.includes('/extended/'))).toBe(false);
+
+      const stateCall = fakeMqtt.publishAsync.mock.calls.find(
+        (c: unknown[]) => c[0] === 'scale/body-composition',
+      );
+      expect(JSON.parse(stateCall![1] as string).extended).toEqual(extended);
     });
 
     it('does not publish discovery when haDiscovery is false', async () => {

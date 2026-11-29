@@ -157,6 +157,68 @@ export interface UserProfile {
   estimateBodyComposition?: boolean;
 }
 
+export interface SegmentalImpedanceReading {
+  rightArm: number;
+  leftArm: number;
+  trunk: number;
+  rightLeg: number;
+  leftLeg: number;
+}
+
+export interface BodyCompositionExtendedMetrics {
+  weight_kg: number;
+  bmi: number;
+  body_fat_pct: number;
+  fat_mass_kg: number;
+  subcut_fat_kg: number;
+  subcut_fat_pct: number;
+  visceral_fat: number;
+  android_fat_kg: number;
+  gynoid_fat_kg: number;
+  ag_ratio_pct: number;
+  lean_mass_kg: number;
+  lean_mass_pct: number;
+  skel_muscle_kg: number;
+  body_cell_mass_kg: number;
+  body_water_pct: number;
+  total_water_kg: number;
+  ecw_kg: number;
+  icw_kg: number;
+  bone_mineral_kg: number;
+  mineral_mass_kg: number;
+  skeletal_mass_kg: number;
+  organ_mass_kg: number;
+  bmr_kcal: number;
+  metabolic_age: number;
+  seg_right_arm_muscle_kg: number;
+  seg_left_arm_muscle_kg: number;
+  seg_trunk_muscle_kg: number;
+  seg_right_leg_muscle_kg: number;
+  seg_left_leg_muscle_kg: number;
+  seg_right_arm_fat_pct: number;
+  seg_left_arm_fat_pct: number;
+  seg_trunk_fat_pct: number;
+  seg_right_leg_fat_pct: number;
+  seg_left_leg_fat_pct: number;
+  seg_right_arm_fat_kg: number;
+  seg_left_arm_fat_kg: number;
+  seg_trunk_fat_kg: number;
+  seg_right_leg_fat_kg: number;
+  seg_left_leg_fat_kg: number;
+}
+
+export interface BodyCompositionExtended {
+  metrics: BodyCompositionExtendedMetrics;
+  impedances: {
+    wholeBodyOhm: number;
+    rightPathOhm: number;
+    leftPathOhm: number;
+    lowFreq50kHz: SegmentalImpedanceReading;
+    highFreq250kHz?: SegmentalImpedanceReading;
+  };
+  dfFrames?: Record<string, string>;
+}
+
 export interface BodyComposition {
   weight: number;
   impedance: number;
@@ -199,6 +261,12 @@ export interface BodyComposition {
   impedanceLeftLeg100kHz?: number;
   impedanceRightLeg20kHz?: number;
   impedanceRightLeg100kHz?: number;
+  /**
+   * Optional extended segmental & multi-frequency BIA payload (e.g. Body Pod 2
+   * 39-metric output and raw 50/250 kHz segmental impedances) preserved for
+   * MQTT JSON, JSONL, and Webhook consumers without altering scalar exporters.
+   */
+  extended?: BodyCompositionExtended;
 }
 
 /** Describes a BLE characteristic binding for multi-char adapters. */

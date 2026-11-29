@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { WebhookExporter } from '../../src/exporters/webhook.js';
 import type { WebhookConfig } from '../../src/exporters/config.js';
 import type { BodyComposition } from '../../src/interfaces/scale-adapter.js';
+import { computeBodyPod2Composition } from '../../src/scales/body-pod-2.js';
 
 const samplePayload: BodyComposition = {
   weight: 80,
@@ -61,6 +62,22 @@ describe('WebhookExporter', () => {
 
     const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
     expect(body).toEqual({ ...samplePayload, skeletalMusclePercent: 47.8 });
+  });
+
+  it('preserves extended segmental payload in the webhook JSON body', async () => {
+    const extended = computeBodyPod2Composition(
+      [379.8, 351.3, 24.1, 241.6, 248.8],
+      [322.5, 301.7, 22.9, 214.1, 218.1],
+      54.7,
+      { height: 165, age: 30, gender: 'female', isAthlete: false },
+    );
+    const exporter = new WebhookExporter(defaultConfig);
+    await exporter.export({ ...samplePayload, extended }, { userName: 'Alice', userSlug: 'alice' });
+
+    const body = JSON.parse(mockFetch.mock.calls[0][1].body as string);
+    expect(body.extended).toEqual(extended);
+    expect(body.user_name).toBe('Alice');
+    expect(body.user_slug).toBe('alice');
   });
 
   // #497: a withheld value goes out as JSON null.
