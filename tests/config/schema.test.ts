@@ -276,6 +276,82 @@ describe('UserSchema', () => {
     const result = UserSchema.safeParse({ ...VALID_USER, height: 183.5 });
     expect(result.success).toBe(true);
   });
+
+  describe('markers', () => {
+    it('leaves markers undefined when omitted', () => {
+      const result = UserSchema.safeParse(VALID_USER);
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.markers).toBeUndefined();
+      }
+    });
+
+    it('accepts full markers block and preserves values', () => {
+      const result = UserSchema.safeParse({
+        ...VALID_USER,
+        markers: {
+          impedance_ohm: { min: 450, max: 620 },
+          body_fat_pct: { min: 20, max: 35 },
+          muscle_mass_kg: { min: 45, max: 58 },
+          bone_mass_kg: { min: 2.4, max: 3.4 },
+          water_pct: { min: 45, max: 60 },
+          require_impedance_match: true,
+        },
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.markers).toEqual({
+          impedance_ohm: { min: 450, max: 620 },
+          body_fat_pct: { min: 20, max: 35 },
+          muscle_mass_kg: { min: 45, max: 58 },
+          bone_mass_kg: { min: 2.4, max: 3.4 },
+          water_pct: { min: 45, max: 60 },
+          require_impedance_match: true,
+        });
+      }
+    });
+
+    it('accepts partial markers and defaults require_impedance_match to false', () => {
+      const result = UserSchema.safeParse({
+        ...VALID_USER,
+        markers: { impedance_ohm: { min: 480, max: 590 } },
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.markers).toEqual({
+          impedance_ohm: { min: 480, max: 590 },
+          require_impedance_match: false,
+        });
+      }
+    });
+
+    it('rejects invalid marker ranges (min >= max, <= 0, percentage > 100)', () => {
+      expect(
+        UserSchema.safeParse({
+          ...VALID_USER,
+          markers: { impedance_ohm: { min: 600, max: 500 } },
+        }).success,
+      ).toBe(false);
+      expect(
+        UserSchema.safeParse({
+          ...VALID_USER,
+          markers: { muscle_mass_kg: { min: 0, max: 50 } },
+        }).success,
+      ).toBe(false);
+      expect(
+        UserSchema.safeParse({
+          ...VALID_USER,
+          markers: { body_fat_pct: { min: 10, max: 105 } },
+        }).success,
+      ).toBe(false);
+      expect(
+        UserSchema.safeParse({
+          ...VALID_USER,
+          markers: { water_pct: { min: 40, max: 101 } },
+        }).success,
+      ).toBe(false);
+    });
+  });
 });
 
 // ─── BleSchema ─────────────────────────────────────────────────────────────

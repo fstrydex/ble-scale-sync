@@ -8,6 +8,7 @@ import {
   MqttProxySchema,
   RuntimeSchema,
   ScaleSchema,
+  UserMarkersSchema,
   UserSchema,
 } from './schema.js';
 
@@ -98,6 +99,15 @@ export function collectUnknownKeys(raw: unknown): string[] {
     if (!Array.isArray(value)) continue;
     value.forEach((entry, index) => {
       found.push(...unknownIn(entry, array.schema, `${array.path.join('.')}.${index}.`));
+      if (array.path.length === 1 && array.path[0] === 'users' && isPlainObject(entry)) {
+        found.push(
+          ...unknownIn(
+            entry.markers,
+            UserMarkersSchema as unknown as Shaped,
+            `users.${index}.markers.`,
+          ),
+        );
+      }
     });
   }
 

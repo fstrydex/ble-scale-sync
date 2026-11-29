@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   matchUserByWeight,
+  evaluateUserMarkers,
   detectWeightDrift,
   isOutOfRange,
   slotClaimants,
 } from '../../src/config/user-matching.js';
 import type { UserConfig } from '../../src/config/schema.js';
+import type { BodyComposition } from '../../src/interfaces/scale-adapter.js';
 
 // --- Test data ---
 
@@ -243,5 +245,263 @@ describe('slotClaimants', () => {
   // default must not make the user the owner of every slot-1 weigh-in.
   it('never counts a user without beurer_user_index as a claimant of slot 1', () => {
     expect(slotClaimants([unset, slot2], 1)).toEqual([]);
+  });
+});
+
+// --- multi-marker matching ---
+
+function makeBodyComp(overrides: Partial<BodyComposition>): BodyComposition {
+  return {
+    weight: 75,
+    impedance: 550,
+    bmi: 24,
+    bodyFatPercent: 25,
+    waterPercent: 52,
+    boneMass: 3.0,
+    muscleMass: 52,
+    visceralFat: 8,
+    physiqueRating: 5,
+    bmr: 1650,
+    metabolicAge: 32,
+    ...overrides,
+  };
+}
+
+describe('multi-marker user matching', () => {
+  const userA = makeUser({
+    name: 'User A',
+    slug: 'user-a',
+    weight_range: { min: 70, max: 85 },
+    last_known_weight: 76,
+    markers: {
+      impedance_ohm: { min: 440, max: 520 },
+      body_fat_pct: { min: 15, max: 23 },
+      muscle_mass_kg: { min: 55, max: 65 },
+      bone_mass_kg: { min: 3.0, max: 3.7 },
+      water_pct: { min: 55, max: 64 },
+      require_impedance_match: false,
+    },
+  });
+
+  const userB = makeUser({
+    name: 'User B',
+    slug: 'user-b',
+    gender: 'female',
+    height: 165,
+    weight_range: { min: 70, max: 85 },
+    last_known_weight: 76.2,
+    markers: {
+      impedance_ohm: { min: 580, max: 690 },
+      body_fat_pct: { min: 28, max: 38 },
+      muscle_mass_kg: { min: 42, max: 50 },
+      bone_mass_kg: { min: 2.2, max: 2.8 },
+      water_pct: { min: 44, max: 52 },
+      require_impedance_match: false,
+    },
+  });
+
+  it('disambiguates overlapping weight ranges by impedance_ohm', () => {
+    const impOnlyA = makeUser({
+      name: 'Imp A',
+      weight_range: { min: 70, max: 85 },
+      last_known_weight: 78,
+      markers: { impedance_ohm: { min: 450, max: 530 }, require_impedance_match: false },
+    });
+    const impOnlyB = makeUser({
+      name: 'Imp B',
+      weight_range: { min: 70, max: 85 },
+      last_known_weight: 76,
+      markers: { impedance_ohm: { min: 590, max: 680 }, require_impedance_match: false },
+    });
+
+    // Weight 76 is closer to Imp B's last_known_weight, but 490 Ohm matches Imp A
+    const result = matchUserByWeight([impOnlyA, impOnlyB], 76, 'nearest', { impedance: 490 });
+    expect(result.user).toBe(impOnlyA);
+    expect(result.tier).toBe('markers');
+    expect(result.ambiguous).toBeUndefined();
+  });
+
+  it('disambiguates overlapping weight ranges using per-candidate calculated composition markers', () => {
+    const result = matchUserByWeight([userA, userB], 76, 'nearest', {
+      impedance: 635,
+      computeForUser: (u) =>
+        u.slug === 'user-a'
+          ? makeBodyComp({
+              impedance: 635,
+              bodyFatPercent: 25,
+              muscleMass: 53,
+              boneMass: 2.9,
+              waterPercent: 52,
+            })
+          : makeBodyComp({
+              impedance: 635,
+              bodyFatPercent: 33,
+              muscleMass: 46,
+              boneMass: 2.5,
+              waterPercent: 48,
+            }),
+    });
+
+    // User A's last_known_weight (76) is an exact match, yet markers pick User B cleanly
+    expect(result.user).toBe(userB);
+    expect(result.tier).toBe('markers');
+    expect(result.warning).toBeUndefined();
+  });
+
+  it('breaks ties when both users match all markers by normalized distance to marker midpoints', () => {
+    const overlap1 = makeUser({
+      name: 'Overlap 1',
+      weight_range: { min: 70, max: 85 },
+      markers: { impedance_ohm: { min: 450, max: 550 }, require_impedance_match: false }, // mid 500
+    });
+    const overlap2 = makeUser({
+      name: 'Overlap 2',
+      weight_range: { min: 70, max: 85 },
+      markers: { impedance_ohm: { min: 500, max: 600 }, require_impedance_match: false }, // mid 550
+    });
+
+    // 540 is inside both [450, 550] and [500, 600], closer to 550 (dist 0.2 vs 0.8)
+    const result = matchUserByWeight([overlap1, overlap2], 77, 'nearest', { impedance: 540 });
+    expect(result.user).toBe(overlap2);
+    expect(result.tier).toBe('markers');
+  });
+
+  it('falls back to last_known_weight then config order when markers tie exactly', () => {
+    const tie1 = makeUser({
+      name: 'Tie 1',
+      weight_range: { min: 70, max: 85 },
+      markers: { impedance_ohm: { min: 450, max: 550 }, require_impedance_match: false },
+    });
+    const tie2 = makeUser({
+      name: 'Tie 2',
+      weight_range: { min: 70, max: 85 },
+      markers: { impedance_ohm: { min: 450, max: 550 }, require_impedance_match: false },
+    });
+
+    const configOrder = matchUserByWeight([tie1, tie2], 77, 'nearest', { impedance: 500 });
+    expect(configOrder.user).toBe(tie1);
+    expect(configOrder.tier).toBe('tiebreak');
+    expect(configOrder.ambiguous).toBe(true);
+
+    const byLkw = matchUserByWeight([tie1, { ...tie2, last_known_weight: 77 }], 77, 'nearest', {
+      impedance: 500,
+    });
+    expect(byLkw.user?.name).toBe('Tie 2');
+    expect(byLkw.tier).toBe('tiebreak');
+    expect(byLkw.ambiguous).toBeUndefined();
+  });
+
+  it('ranks partial marker matches by match ratio then normalized distance, with warning', () => {
+    // 550 Ohm is outside both [440,520] and [580,690], but User A's composition fits 3/4 vs User B's 1/4
+    const result = matchUserByWeight([userA, userB], 76, 'nearest', {
+      impedance: 550,
+      computeForUser: (u) =>
+        u.slug === 'user-a'
+          ? makeBodyComp({ bodyFatPercent: 20, muscleMass: 58, boneMass: 3.2, waterPercent: 54 })
+          : makeBodyComp({ bodyFatPercent: 25, muscleMass: 48, boneMass: 2.9, waterPercent: 54 }),
+    });
+
+    expect(result.user).toBe(userA);
+    expect(result.tier).toBe('markers');
+    expect(result.warning).toContain('no candidate matched all markers');
+  });
+
+  it('handles mixed households where only one user configures markers', () => {
+    const plain = makeUser({
+      name: 'Plain User',
+      slug: 'plain',
+      weight_range: { min: 70, max: 85 },
+    });
+
+    // When marker user matches all configured markers, bucket 0 beats marker-free bucket 1
+    const matched = matchUserByWeight([plain, userA], 76, 'nearest', {
+      impedance: 480,
+      computeForUser: () =>
+        makeBodyComp({
+          impedance: 480,
+          bodyFatPercent: 19,
+          muscleMass: 60,
+          boneMass: 3.3,
+          waterPercent: 59,
+        }),
+    });
+    expect(matched.user).toBe(userA);
+    expect(matched.tier).toBe('markers');
+
+    // When marker user mismatches (bucket 2), marker-free user (bucket 1) wins cleanly
+    const mismatched = matchUserByWeight([userA, plain], 76, 'nearest', {
+      impedance: 650,
+      computeForUser: () =>
+        makeBodyComp({
+          impedance: 650,
+          bodyFatPercent: 34,
+          muscleMass: 44,
+          boneMass: 2.4,
+          waterPercent: 46,
+        }),
+    });
+    expect(mismatched.user).toBe(plain);
+    expect(mismatched.tier).toBe('markers');
+  });
+
+  describe('require_impedance_match', () => {
+    it('disqualifies a user requiring impedance on a weight-only reading and picks the eligible user', () => {
+      const strictUser = {
+        ...userA,
+        markers: { ...userA.markers!, require_impedance_match: true },
+      };
+      const lenientUser = {
+        ...userB,
+        markers: { ...userB.markers!, require_impedance_match: false },
+      };
+
+      const res = matchUserByWeight([strictUser, lenientUser], 76, 'nearest', {
+        impedance: 0,
+        computeForUser: () => null,
+      });
+      expect(res.user).toBe(lenientUser);
+      expect(res.tier).toBe('markers');
+    });
+
+    it('returns null when all overlapping or all configured users require impedance on weight-only reading', () => {
+      const strictA = { ...userA, markers: { ...userA.markers!, require_impedance_match: true } };
+      const strictB = { ...userB, markers: { ...userB.markers!, require_impedance_match: true } };
+
+      const multiRes = matchUserByWeight([strictA, strictB], 76, 'nearest', { impedance: 0 });
+      expect(multiRes.user).toBeNull();
+      expect(multiRes.tier).toBe('strategy');
+      expect(multiRes.warning).toContain('require impedance');
+
+      const singleRes = matchUserByWeight([strictA], 76, 'nearest', { impedance: 0 });
+      expect(singleRes.user).toBeNull();
+      expect(singleRes.tier).toBe('strategy');
+      expect(singleRes.warning).toContain('require_impedance_match');
+    });
+
+    it('lets weight-only readings fall back to last_known_weight when require_impedance_match is false', () => {
+      const res = matchUserByWeight([userA, userB], 76, 'nearest', {
+        impedance: 0,
+        computeForUser: () => null,
+      });
+      expect(res.user).toBe(userA);
+      expect(res.tier).toBe('tiebreak');
+    });
+
+    it('evaluateUserMarkers skips null composition fields without counting mismatches', () => {
+      const evalRes = evaluateUserMarkers(userA, {
+        impedance: 480,
+        computeForUser: () => ({
+          ...makeBodyComp({ impedance: 480 }),
+          bodyFatPercent: null,
+          muscleMass: null,
+          boneMass: null,
+          waterPercent: null,
+        }),
+      });
+      expect(evalRes.eligible).toBe(true);
+      expect(evalRes.evaluated).toBe(1);
+      expect(evalRes.matched).toBe(1);
+      expect(evalRes.mismatched).toBe(0);
+    });
   });
 });

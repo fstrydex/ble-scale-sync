@@ -341,7 +341,7 @@ export const ExporterEntrySchema = z
   })
   .passthrough();
 
-const WeightRangeSchema = z
+const PositiveRangeSchema = z
   .object({
     min: z.number().positive('Must be a positive number'),
     max: z.number().positive('Must be a positive number'),
@@ -349,6 +349,26 @@ const WeightRangeSchema = z
   .refine((range) => range.max > range.min, {
     message: 'max must be greater than min',
   });
+
+const WeightRangeSchema = PositiveRangeSchema;
+
+const PercentRangeSchema = z
+  .object({
+    min: z.number().gt(0, 'Must be greater than 0').max(100, 'Must be at most 100'),
+    max: z.number().gt(0, 'Must be greater than 0').max(100, 'Must be at most 100'),
+  })
+  .refine((range) => range.max > range.min, {
+    message: 'max must be greater than min',
+  });
+
+export const UserMarkersSchema = z.object({
+  impedance_ohm: PositiveRangeSchema.optional(),
+  body_fat_pct: PercentRangeSchema.optional(),
+  muscle_mass_kg: PositiveRangeSchema.optional(),
+  bone_mass_kg: PositiveRangeSchema.optional(),
+  water_pct: PercentRangeSchema.optional(),
+  require_impedance_match: z.boolean().default(false),
+});
 
 /**
  * True for a date string that names a day that actually exists, and is not in
@@ -390,6 +410,7 @@ export const UserSchema = z.object({
   gender: z.enum(['male', 'female']),
   is_athlete: z.boolean(),
   weight_range: WeightRangeSchema,
+  markers: UserMarkersSchema.optional(),
   last_known_weight: z.number().nullable().default(null),
   exporters: z.array(ExporterEntrySchema).optional(),
   // Beurer SIG-standard scales (BF720 / BF105) gate measurements behind a
@@ -601,6 +622,7 @@ export type HaBluetoothConfig = z.infer<typeof HaBluetoothSchema>;
 export type BleConfig = z.infer<typeof BleSchema>;
 export type ScaleConfig = z.infer<typeof ScaleSchema>;
 export type ExporterEntry = z.infer<typeof ExporterEntrySchema>;
+export type UserMarkersConfig = z.infer<typeof UserMarkersSchema>;
 export type UserConfig = z.infer<typeof UserSchema>;
 export type RuntimeConfig = z.infer<typeof RuntimeSchema>;
 export type DockerConfig = z.infer<typeof DockerSchema>;

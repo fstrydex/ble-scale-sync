@@ -15,6 +15,7 @@ import {
   detectWeightDrift,
   isOutOfRange,
   type MatchResult,
+  type ReadingMarkers,
 } from '../config/user-matching.js';
 import { updateLastKnownWeight } from '../config/write.js';
 import { dispatchExports, type ExportAttempt } from '../orchestrator.js';
@@ -577,6 +578,48 @@ function storedBelongsTo(user: UserConfig, frame: Frame, tag: string): boolean {
   return false;
 }
 
+function usableReadingImpedance(reading: ScaleReading): number {
+  return reading.impedance > 0 && isPlausibleImpedance(reading.impedance) ? reading.impedance : 0;
+}
+
+function buildReadingMarkers(
+  ctx: AppContext,
+  adapter: ScaleAdapter,
+  reading: ScaleReading,
+): ReadingMarkers {
+  const impedance = usableReadingImpedance(reading);
+  const sanitized: ScaleReading =
+    reading.impedance !== impedance ? { ...reading, impedance } : reading;
+  return {
+    impedance,
+    computeForUser: (user) => {
+      try {
+        const profile = resolveUserProfile(user, ctx.config.scale);
+        return adapter.computeMetrics(sanitized, { ...profile, estimateBodyComposition: false });
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+function skipMissingImpedance(
+  ctx: AppContext,
+  user: UserConfig,
+  reading: ScaleReading,
+  prefix: string,
+  beep: boolean,
+): boolean {
+  if (!user.markers?.require_impedance_match) return false;
+  if (usableReadingImpedance(reading) > 0) return false;
+  const p = prefix ? `${prefix} ` : '';
+  log.warn(
+    `${p}Skipping ${fmtWeight(reading.weight, ctx.weightUnit)}: weight-only reading rejected (require_impedance_match is true).`,
+  );
+  if (beep) ctx.display?.beep(600, 150, 3);
+  return true;
+}
+
 async function processSingleUser(
   ctx: AppContext,
   raw: RawReading,
@@ -590,12 +633,14 @@ async function processSingleUser(
   for (const frame of stored) {
     const tag = frameTag('', frame);
     if (!storedBelongsTo(user, frame, tag)) continue;
+    if (skipMissingImpedance(ctx, user, frame.reading, tag, false)) continue;
     if (skipOutOfRange(ctx, user, frame.reading.weight, tag, false)) continue;
     items.push({ frame, user });
   }
   for (const frame of live) {
     // Before the update check and before any export, so a skipped reading
     // leaves nothing behind but the log line and the error beep.
+    if (skipMissingImpedance(ctx, user, frame.reading, '', true)) continue;
     if (skipOutOfRange(ctx, user, frame.reading.weight, '', true)) continue;
     items.push({ frame, user });
   }
@@ -624,7 +669,7 @@ async function processSingleUser(
  * otherwise the ordinary weight matcher does. A record the matcher can place
  * only by config order, or not at all, is dropped with a line saying why.
  */
-function attributeStored(ctx: AppContext, frame: Frame): UserConfig | null {
+function attributeStored(ctx: AppContext, adapter: ScaleAdapter, frame: Frame): UserConfig | null {
   const tag = frameTag('', frame);
   const { weight, userIndex } = frame.reading;
   const users = ctx.config.users;
@@ -638,9 +683,14 @@ function attributeStored(ctx: AppContext, frame: Frame): UserConfig | null {
     );
     return null;
   }
-  // No slot, or nobody claims it: the weight is the only evidence left.
+  // No slot, or nobody claims it: weight + optional markers decide.
 
-  const match = matchUserByWeight(users, weight, ctx.config.unknown_user);
+  const match = matchUserByWeight(
+    users,
+    weight,
+    ctx.config.unknown_user,
+    buildReadingMarkers(ctx, adapter, frame.reading),
+  );
   if (!match.user) {
     log.warn(
       `${tag} Dropping a stored record of ${fmtWeight(weight, ctx.weightUnit)}: it matches no user.`,
@@ -671,7 +721,7 @@ function attributeStored(ctx: AppContext, frame: Frame): UserConfig | null {
  * same split as for an ambiguous weight match (D027): the person on the scale
  * sees where the live weigh-in went, and nobody watches a stored record land.
  */
-function matchLive(ctx: AppContext, reading: ScaleReading): MatchResult {
+function matchLive(ctx: AppContext, adapter: ScaleAdapter, reading: ScaleReading): MatchResult {
   const owners = slotClaimants(ctx.config.users, reading.userIndex);
   if (owners.length === 1) return { user: owners[0], tier: 'slot' };
   if (owners.length > 1) {
@@ -680,7 +730,12 @@ function matchLive(ctx: AppContext, reading: ScaleReading): MatchResult {
         `${owners.map((u) => u.name).join(' and ')} all claim that slot (beurer_user_index).`,
     );
   }
-  return matchUserByWeight(ctx.config.users, reading.weight, ctx.config.unknown_user);
+  return matchUserByWeight(
+    ctx.config.users,
+    reading.weight,
+    ctx.config.unknown_user,
+    buildReadingMarkers(ctx, adapter, reading),
+  );
 }
 
 async function processMultiUser(
@@ -704,7 +759,7 @@ async function processMultiUser(
   }
 
   for (const frame of stored) {
-    const user = attributeStored(ctx, frame);
+    const user = attributeStored(ctx, raw.adapter, frame);
     if (!user) continue;
     if (skipOutOfRange(ctx, user, frame.reading.weight, frameTag(`[${user.name}]`, frame), false)) {
       continue;
@@ -713,7 +768,7 @@ async function processMultiUser(
   }
 
   if (latestLive) {
-    const match = matchLive(ctx, latestLive.reading);
+    const match = matchLive(ctx, raw.adapter, latestLive.reading);
     if (!match.user) {
       // matchUserByWeight has already logged its warning, if it has one.
       ctx.display?.beep(600, 150, 3);

@@ -100,6 +100,14 @@ users:
     gender: female
     is_athlete: false
     weight_range: { min: 50, max: 75 }   # always in kg
+    # Optional multi-marker matching to disambiguate users with overlapping weight ranges:
+    # markers:
+    #   impedance_ohm: { min: 450, max: 650 }   # whole-body Ohm
+    #   body_fat_pct: { min: 20, max: 32 }      # %
+    #   muscle_mass_kg: { min: 38, max: 48 }    # kg
+    #   bone_mass_kg: { min: 2.0, max: 2.8 }    # kg
+    #   water_pct: { min: 48, max: 60 }         # %
+    #   require_impedance_match: false          # true skips weight-only readings for this user
     last_known_weight: null               # auto-updated after each measurement
     # estimate_body_composition: false    # no BMI estimate when the scale measured no body composition
 

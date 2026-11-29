@@ -125,6 +125,34 @@ describe('collectUnknownKeys', () => {
     expect(collectUnknownKeys(cfg)).toEqual(['users.1.beurer_pinn']);
   });
 
+  it('accepts all valid keys under users[].markers', () => {
+    const cfg = {
+      ...BASE,
+      users: [
+        {
+          ...USER,
+          markers: {
+            impedance_ohm: { min: 450, max: 620 },
+            body_fat_pct: { min: 20, max: 35 },
+            muscle_mass_kg: { min: 46, max: 56 },
+            bone_mass_kg: { min: 2.5, max: 3.4 },
+            water_pct: { min: 45, max: 58 },
+            require_impedance_match: true,
+          },
+        },
+      ],
+    };
+    expect(collectUnknownKeys(cfg)).toEqual([]);
+  });
+
+  it('reports a misspelled key under users[].markers', () => {
+    const cfg = {
+      ...BASE,
+      users: [{ ...USER, markers: { impedance_ohms: { min: 450, max: 620 } } }],
+    };
+    expect(collectUnknownKeys(cfg)).toEqual(['users.0.markers.impedance_ohms']);
+  });
+
   it('reports an unknown key under ble.mqtt_proxy', () => {
     const cfg = { ...BASE, ble: { mqtt_proxy: { broker_url: 'mqtt://h:1883', devcie_id: 'x' } } };
     expect(collectUnknownKeys(cfg)).toEqual(['ble.mqtt_proxy.devcie_id']);
